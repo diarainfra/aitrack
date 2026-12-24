@@ -2553,6 +2553,14 @@ def _db_init(path: Path) -> None:
           UNIQUE(user_id, hour_utc, project_key)
         );
         CREATE INDEX IF NOT EXISTS active_periods_user_date_idx ON active_periods(user_id, date);
+        CREATE TABLE IF NOT EXISTS deleted_hours (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          date TEXT NOT NULL,
+          hour TEXT NOT NULL,
+          row_key TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, date, hour)
+        );
         CREATE TABLE IF NOT EXISTS day_summaries (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -5082,9 +5090,17 @@ def _db_rows_for_day(path: Path, token: str, date: str, cfg: dict | None = None,
                  r["teadmine"], r["tool"], r["row_key"]] for r in rows_db]
         # Praktikapäeviku tekst peab eelistama tunni sisulisi AI-transkripte/prompt-evente.
         # Work-session/minute heartbeat on aja tõendus ja viimane fallback, mitte põhiline sõnastusallikas.
-        derived_prompts = _db_prompt_event_day_rows(conn, target_user, date, rows, cfg)
+        # Kasutaja kustutatud tunde ei tuletata metaandmetest tagasi. Nende võtmed aitavad
+        # ajavööndit tuvastada ka siis, kui päeval pole enam ühtegi salvestatud rida.
+        deleted = conn.execute("SELECT hour, row_key FROM deleted_hours WHERE user_id = ? AND date = ?",
+                               (target_user["id"], date)).fetchall()
+        deleted_hours = {r["hour"] for r in deleted}
+        tz_rows = [[date, r["hour"], "", "", "", "", "", r["row_key"]] for r in deleted]
+        derived_prompts = [r for r in _db_prompt_event_day_rows(conn, target_user, date, rows + tz_rows, cfg)
+                           if r[1] not in deleted_hours]
         rows = _merge_day_rows_with_work_sessions(rows, derived_prompts)
-        derived_work = _db_work_session_day_rows(conn, target_user, date, rows, cfg)
+        derived_work = [r for r in _db_work_session_day_rows(conn, target_user, date, rows + tz_rows, cfg)
+                        if r[1] not in deleted_hours]
     return _merge_same_hour_day_rows(_merge_day_rows_with_work_sessions(rows, derived_work))
 
 
@@ -5364,6 +5380,8 @@ def _db_token_usage_report(path: Path, token: str, q: dict | None = None) -> dic
 
 
 def _db_replace_day_rows(path: Path, token: str, date: str, items: list[dict], q: dict | None = None) -> None:
+    """Asenda päeva read. q["shown"] = UI-s enne muutmist näidatud read ({hour, key}): neist
+    puuduma jäänud tunnid on kasutaja kustutatud ja jäetakse meelde (deleted_hours)."""
     if not _valid_date(date):
         raise ValueError("vigane kuupäev")
     _db_init(path)
@@ -5373,6 +5391,7 @@ def _db_replace_day_rows(path: Path, token: str, date: str, items: list[dict], q
         target_user = _db_target_user_for_query(conn, user, q)
         conn.execute("DELETE FROM hour_rows WHERE user_id = ? AND date = ?", (target_user["id"], date))
         used: set[str] = set()
+        saved_hours: set[str] = set()
         for item in items:
             hour = str(item.get("hour", "")).strip() or "00:00–01:00"
             objekt = str(item.get("objekt", "")).strip()
@@ -5386,6 +5405,7 @@ def _db_replace_day_rows(path: Path, token: str, date: str, items: list[dict], q
             if not key.startswith("k:") or key in used:
                 key = f"k:{date}|ui|{secrets.token_hex(8)}"
             used.add(key)
+            saved_hours.add(hour)
             conn.execute(
                 "INSERT INTO hour_rows "
                 "(user_id, date, hour, objekt, saavutus, takistus, teadmine, tool, row_key, created_at, updated_at) "
@@ -5393,6 +5413,15 @@ def _db_replace_day_rows(path: Path, token: str, date: str, items: list[dict], q
                 (target_user["id"], date, hour, _cell_safe(objekt), _cell_safe(saavutus or _NA),
                  _cell_safe(takistus or _NA), _cell_safe(teadmine or _NA), _cell_safe(tool), key, now, now),
             )
+        conn.executemany("DELETE FROM deleted_hours WHERE user_id = ? AND date = ? AND hour = ?",
+                         [(target_user["id"], date, hour) for hour in saved_hours])
+        shown = (q or {}).get("shown")
+        for item in shown if isinstance(shown, list) else []:
+            hour = str(item.get("hour", "")).strip() if isinstance(item, dict) else ""
+            if hour and hour not in saved_hours:
+                conn.execute("INSERT OR IGNORE INTO deleted_hours(user_id, date, hour, row_key, created_at) "
+                             "VALUES (?, ?, ?, ?, ?)",
+                             (target_user["id"], date, hour, str(item.get("key", "")), now))
 
 
 def _event_text(e: dict, *keys: str) -> str:

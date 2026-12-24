@@ -180,7 +180,9 @@ function collectRows() {
     tool: tr.querySelector('.tool').value
   }));
 }
+let shownRows = [];  // serverist saadud read; salvestamisel puuduv tund = kustutatud
 function renderRows(rows) {
+  shownRows = rows.map(r => ({hour: r.hour || '', key: r.key || ''}));
   if ($('hoursHeader')) $('hoursHeader').textContent = rows.length ? `Tund (${rows.length} h)` : 'Tund';
   $('rowsBody').innerHTML = rows.length ? rows.map(rowTemplate).join('') : '<tr><td class="empty" colspan="7">Sellel päeval pole veel ridu. Vajuta “+ Lisa rida”.</td></tr>';
   wireTextareas($('rowsBody'));
@@ -277,7 +279,7 @@ async function saveDay(show=true) {
   currentDate = $('dateInput').value || currentDate;
   const rows = collectRows();
   setStatus('Salvestan…');
-  const body = {date: currentDate, rows};
+  const body = {date: currentDate, rows, shown: shownRows};
   if (selectedUserParam()) body.user = selectedUserParam();
   const data = await api('/api/day', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
   renderRows(data.rows || []);

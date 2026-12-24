@@ -160,6 +160,7 @@ Viimased deployd:
 2026-11-19  serveri DNS parandatud (search .), git pull GitHubist töötab
 2026-11-20  main 3e9ccf5 (PR #24–#25: automaatne päevakokkuvõte pärast südaööd), MIN_CLIENT_VERSION=12; varundus /data/server.db.bak-20261120
 2026-11-23  PR #27 (tunnijooks ei jää kinni: protsessipuu tapmine, surnud luku ülevõtmine, valvur), MIN_CLIENT_VERSION=13; varundus /data/server.db.bak-20261123
+2026-12-24  UI-s kustutatud tund ei ilmu tagasi (tabel deleted_hours), klient muutmata (MIN_CLIENT_VERSION=13); varundus /data/server.db.bak-20261224
 ```
 
 ### Mida mitte valesti mõista
